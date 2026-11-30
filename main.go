@@ -12,7 +12,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := run(os.Stdin, os.Stdout, words); err != nil {
+	if err := run(os.Stdin, words); err != nil {
 		fmt.Fprintln(os.Stderr, "Ошибка чтения ввода:", err)
 		os.Exit(1)
 	}
