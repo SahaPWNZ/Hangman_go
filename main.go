@@ -4,109 +4,154 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"math/rand"
+	"io"
+	"math/rand/v2"
 	"os"
+	"strings"
+	"unicode"
 )
+
+const maxMistakes = 6
 
 func main() {
 	words, err := readWords("dictionary.txt")
 	if err != nil {
-		fmt.Println(err)
-		return
+		fmt.Fprintln(os.Stderr, "Ошибка загрузки словаря:", err)
+		os.Exit(1)
 	}
 
-	for {
-		fmt.Println("s - новая игра, q - выход")
+	if err := run(os.Stdin, os.Stdout, words); err != nil {
+		fmt.Fprintln(os.Stderr, "Ошибка чтения ввода:", err)
+		os.Exit(1)
+	}
+}
 
-		var command string
-		if _, err := fmt.Scan(&command); err != nil {
-			fmt.Println(err)
-			return
+func run(input io.Reader, output io.Writer, words []string) error {
+	scanner := bufio.NewScanner(input)
+	for {
+		fmt.Fprintln(output, "s — новая игра, q — выход")
+		if !scanner.Scan() {
+			return scanner.Err()
 		}
 
-		switch command {
+		switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
 		case "s":
-			startGame(words)
+			word := words[rand.IntN(len(words))]
+			if !playRound(scanner, output, word) {
+				return scanner.Err()
+			}
 		case "q":
-			return
+			return nil
 		default:
-			fmt.Println("Неизвестная команда")
+			fmt.Fprintln(output, "Неизвестная команда")
 		}
 	}
 }
 
-func startGame(words []string) {
-	fmt.Println("Игра началась")
-
-	word := words[rand.Intn(len(words))]
-	fmt.Println("Загаданое слово: ", word)
-
-
-
+func playRound(scanner *bufio.Scanner, output io.Writer, word string) bool {
 	letters := []rune(word)
-	mascked := maskWord(word)
-
+	masked := maskWord(len(letters))
 	usedLetters := make(map[rune]bool)
 
 	mistakes := 0
-	const maxMistakes = 6
-
 	for mistakes < maxMistakes {
-		fmt.Println("\nСлово: ", string(mascked))
-		fmt.Printf("Ошибки: %d/%d\n", mistakes, maxMistakes
-		fmt.Print("Введите букву: ")
-
-		var input string
-
-		if _, err := fmt.Scan(&input); err != nil {
-			return
+		fmt.Fprintln(output)
+		printGallows(output, mistakes)
+		fmt.Fprintf(output, "Слово: %s\nОшибки: %d/%d\n", string(masked), mistakes, maxMistakes)
+		fmt.Fprintln(output, "Введите букву кириллицей:")
+		if !scanner.Scan() {
+			return false
 		}
 
-		letter, err := parseLetter(input)
-
+		letter, err := parseLetter(scanner.Text())
 		if err != nil {
-			fmt.Println(err)
+			fmt.Fprintln(output, err)
 			continue
 		}
 
-		if usedLetters[letter]{
-			fmt.Println("Вы уже вводили эту букву")
+		if usedLetters[letter] {
+			fmt.Fprintln(output, "Вы уже вводили эту букву")
 			continue
 		}
-
 		usedLetters[letter] = true
+
+		found := false
+		for i, current := range letters {
+			if current == letter {
+				masked[i] = letter
+				found = true
+			}
+		}
+		if !found {
+			mistakes++
+			fmt.Fprintln(output, "Такой буквы нет")
+			continue
+		}
+
+		if string(masked) == word {
+			fmt.Fprintf(output, "Победа! Вы угадали слово: %s\n", word)
+			return true
+		}
 	}
-	//функция масикрования
-	//цикл игровой -> вывод старта виселицы -> ввод буквы -> показывать ошибка или нет
 
+	fmt.Fprintln(output)
+	printGallows(output, mistakes)
+	fmt.Fprintf(output, "Ошибки: %d/%d\n", mistakes, maxMistakes)
+	fmt.Fprintf(output, "Поражение. Загаданное слово: %s\n", word)
+	return true
 }
 
-func parseLetter(input string) (interface{}, interface{}) {
-
+func parseLetter(input string) (rune, error) {
+	letters := []rune(strings.ToLower(strings.TrimSpace(input)))
+	if len(letters) != 1 || !isCyrillicLetter(letters[0]) {
+		return 0, errors.New("Введите одну букву кириллицей. Повторите ввод.")
+	}
+	return letters[0], nil
 }
 
-func maskWord(word string) [] rune {
-	masked := make([] rune, len([] rune (word)))
+func isCyrillicLetter(letter rune) bool {
+	return unicode.IsLetter(letter) && unicode.Is(unicode.Cyrillic, letter)
+}
 
+func maskWord(length int) []rune {
+	masked := make([]rune, length)
 	for i := range masked {
 		masked[i] = '*'
 	}
-
 	return masked
+}
+
+func printGallows(output io.Writer, mistakes int) {
+	parts := [maxMistakes]string{"O", "|", "/", "\\", "/", "\\"}
+	for i := mistakes; i < len(parts); i++ {
+		parts[i] = " "
+	}
+	fmt.Fprintf(output, " +---+\n |   |\n %s   |\n%s%s%s  |\n%s %s  |\n     |\n=======\n",
+		parts[0], parts[2], parts[1], parts[3], parts[4], parts[5])
 }
 
 func readWords(path string) ([]string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	defer file.Close()
 
-	words := make([]string, 0, 100)
+	var words []string
 	scanner := bufio.NewScanner(file)
-
+	line := 0
 	for scanner.Scan() {
-		words = append(words, scanner.Text())
+		line++
+		word := strings.ToLower(strings.TrimSpace(scanner.Text()))
+		if word == "" {
+			continue
+		}
+		for _, letter := range word {
+			if !isCyrillicLetter(letter) {
+				return nil, fmt.Errorf("строка %d содержит символ вне кириллического алфавита: %q", line, letter)
+			}
+		}
+		words = append(words, word)
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -114,8 +159,7 @@ func readWords(path string) ([]string, error) {
 	}
 
 	if len(words) == 0 {
-		fmt.Println("Словарь пуст")
-		return nil, errors.New("dictionary is empty")
+		return nil, errors.New("словарь пуст")
 	}
 	return words, nil
 }
